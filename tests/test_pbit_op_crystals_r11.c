@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/pbit_op_crystals_r11.h"
+#include "../src/pbit_core.c"
 
 #define CHECK(cond, msg) do {                                            \
     if (!(cond)) {                                                       \
@@ -44,13 +44,13 @@ static int test_hilbert_track_d(void) {
             uint64_t s4b = pbit_op11_hilbert_spread4((uint16_t)w);
             CHECK(s4a == s4b, "spread2_to_4 == spread4");
             uint32_t r1 = pbit_op11_hilbert_runs_spaced4(s4a);
-            uint32_t r2 = pbit_op11_hilbert_runs12((uint16_t)w);
+            uint32_t r2 = pbit_op_hilbert_runs12_live((uint16_t)w);
             CHECK(r1 == ref && r2 == ref, "Hilbert constant-op run count matches reference");
-            hist = pbit_op11_hilbert_hist_add(hist, 7u, r1);
+            hist = pbit_op_hilbert_hist_step_live(hist, 7u, (uint16_t)w);
             if (ref > ref_max) ref_max = ref;
             verified++;
         }
-        CHECK(pbit_op11_hilbert_hist_max(hist, 7u) == ref_max, "hilbertHistEq max matches");
+        CHECK(pbit_op_hilbert_hist_max_live(hist, 7u) == ref_max, "hilbertHistEq max matches");
     }
     CHECK(verified == 4096u, "all 4,096 12-bit words verified");
     return 0;
@@ -76,10 +76,10 @@ static int test_alu_ntt_quad_track_f(void) {
             a.x[j] = (t == 0u) ? ~0u : (t == 1u ? (j == 31u ? 0x80000000u : 0u) : test_xorshift32(&seed));
             b.x[j] = (t == 0u) ? ~0u : (t == 1u ? (j == 0u ? 1u : 0u) : test_xorshift32(&seed));
         }
-        pbit_op11_kara1024(&pk, &a, &b);
+        pbit_op_kara1024_live(&pk, &a, &b);
         CHECK(pbit_op11_wallace1024_work(&pw1, &a, &b, ww), "wallace1024_work ok");
         if (t < 4u) {
-            CHECK(pbit_op11_wallace1024(&pw2, &a, &b), "wallace1024 stack-split ok");
+            CHECK(pbit_op_wallace1024_live(&pw2, &a, &b), "wallace1024 stack-split live ok");
             CHECK(memcmp(&pk, &pw2, sizeof(pk)) == 0, "kara1024 == wallace1024");
         }
         pbit_op11_mulrows(ps.x, a.x, b.x, 32u);
@@ -101,7 +101,8 @@ static int test_alu_ntt_quad_track_f(void) {
         a.x[31] &= 0x7FFFFFFFu;
         b.x[31] &= 0x7FFFFFFFu;
         CHECK(u1024_lt(&a, &m_all1) && u1024_lt(&b, &m_all1), "canonical inputs < m");
-        pbit_op11_u1024_t r = pbit_op11_mont1024(&a, &b, &m_all1);
+        pbit_op11_u1024_t r;
+        pbit_op_mont1024_live(&r, &a, &b, &m_all1);
         /* Compute exact (a*b) mod (2^1024 - 1) = (lo + hi + carry) mod (2^1024 - 1). */
         pbit_op11_u2048_t prod;
         pbit_op11_kara1024(&prod, &a, &b);
@@ -132,7 +133,7 @@ static int test_alu_ntt_quad_track_f(void) {
 
     /* Impulse response check */
     va[1] = 1u;
-    pbit_op11_ntt2048(va);
+    pbit_op_ntt2048_live(va, 0u);
     uint32_t w = 1u;
     for (uint32_t i = 0u; i < 2048u; ++i) {
         CHECK(va[i] == w, "NTT impulse matches powers of 61869 mod 65537");
@@ -146,12 +147,12 @@ static int test_alu_ntt_quad_track_f(void) {
         fa[i] = va[i];
         fb[i] = vb[i];
     }
-    pbit_op11_ntt2048(fa);
-    pbit_op11_ntt2048(fb);
+    pbit_op_ntt2048_live(fa, 0u);
+    pbit_op_ntt2048_live(fb, 0u);
     for (uint32_t i = 0u; i < 2048u; ++i) {
         fa[i] = pbit_op11_fermat65537_mul(fa[i], fb[i]);
     }
-    pbit_op11_intt2048(fa);
+    pbit_op_ntt2048_live(fa, 1u);
     for (uint32_t k = 0u; k < 256u; ++k) {
         uint32_t ref = 0u;
         for (uint32_t i = 0u; i < 64u; ++i) {
@@ -175,7 +176,7 @@ static int test_alu_ntt_quad_track_f(void) {
                     for (uint32_t l = h << 1; l <= 64u; l <<= 1) {
                         uint32_t flags = f | g | h | l;
                         uint32_t hidden = 0u;
-                        uint32_t syn = pbit_op11_quad_detect_probe(
+                        uint32_t syn = pbit_op_quad_detect_live(
                             in & 1u, (in >> 1) & 1u, (in >> 2) & 1u, flags, &hidden);
                         CHECK(syn == flags, "quad_detect catches 100% of quad faults");
                         quad_total++;
@@ -213,13 +214,13 @@ static int test_sc049_16384_track_d_r9(void) {
     CHECK(ta != NULL && tb != NULL, "calloc SC-049 tables");
 
     for (uint32_t p = 3u; p <= 7u; p += 2u) {
-        CHECK(pbit_op11_sc049_init(ta, p) && pbit_op11_sc049_init(tb, p), "sc049 init");
+        CHECK(pbit_op_sc049_init_live(ta, p) && pbit_op_sc049_init_live(tb, p), "sc049 init live");
         for (uint32_t t = 0u; t < 262144u; ++t) {
             uint32_t u = (t * 174293u + 787u) & 262143u;
             uint32_t ia = (uint32_t)pbit_op11_splitmix64((uint64_t)t + 112u) & 16383u;
             uint32_t ib = (uint32_t)pbit_op11_splitmix64((uint64_t)u + 112u) & 16383u;
-            CHECK(pbit_op11_sc049_update(ta, ia, 0u), "update ta");
-            CHECK(pbit_op11_sc049_update(tb, ib, 0u), "update tb");
+            CHECK(pbit_op_sc049_update_live(ta, ia, 0u), "update ta live");
+            CHECK(pbit_op_sc049_update_live(tb, ib, 0u), "update tb live");
         }
         int64_t net = 0;
         uint64_t sum = 0u;
@@ -232,15 +233,15 @@ static int test_sc049_16384_track_d_r9(void) {
         }
         CHECK(net == ta->net && net == tb->net, "signed net conserved");
         CHECK(sum == 262144u, "total expert count conserved");
-        uint64_t drift = pbit_op11_sc049_quartic_drift(ta);
+        uint64_t drift = pbit_op_sc049_quartic_drift_live(ta);
         CHECK(drift <= UINT64_C(339738624), "quartic drift within OP-R9 <1e-27 Q30/Q32 bound");
 
         for (uint32_t t = 262144u; t-- > 0u;) {
             uint32_t u = (t * 174293u + 787u) & 262143u;
             uint32_t ia = (uint32_t)pbit_op11_splitmix64((uint64_t)t + 112u) & 16383u;
             uint32_t ib = (uint32_t)pbit_op11_splitmix64((uint64_t)u + 112u) & 16383u;
-            CHECK(pbit_op11_sc049_update(ta, ia, 1u), "undo ta");
-            CHECK(pbit_op11_sc049_update(tb, ib, 1u), "undo tb");
+            CHECK(pbit_op_sc049_update_live(ta, ia, 1u), "undo ta live");
+            CHECK(pbit_op_sc049_update_live(tb, ib, 1u), "undo tb live");
         }
         CHECK(ta->net == 0 && tb->net == 0, "net rewound to 0");
         for (uint32_t j = 0u; j < PBIT_OP11_SC049_EXPERTS; ++j) {
@@ -285,13 +286,13 @@ static int test_epoch_reclaim_n5_track_e(void) {
     CHECK(slots != NULL, "calloc 304 epoch slots");
 
     pbit_op11_epoch_pool_t pool;
-    CHECK(pbit_op11_epoch_init(&pool, slots), "epoch pool init");
+    CHECK(pbit_op_epoch_init_live(&pool, slots), "epoch pool init live");
     pbit_op11_n5_snapshot_t initial = slots[0];
     pbit_op11_n5_snapshot_t saved_pins[PBIT_OP11_EPOCH_PINS];
     uint32_t pin_slots[PBIT_OP11_EPOCH_PINS];
 
     /* Pin reader 0 permanently at epoch 0 (simulates stalled observer; PublishK.reclaim). */
-    pin_slots[0] = pbit_op11_epoch_pin_enter(&pool, 0u);
+    pin_slots[0] = pbit_op_epoch_pin_enter_live(&pool, 0u);
     saved_pins[0] = slots[pin_slots[0]];
     for (uint32_t q = 1u; q < PBIT_OP11_EPOCH_PINS; ++q) {
         pin_slots[q] = PBIT_OP11_EPOCH_SLOTS;
@@ -305,8 +306,8 @@ static int test_epoch_reclaim_n5_track_e(void) {
             delta.lane[i] = pbit_op11_splitmix64(((uint64_t)step << 4) + i + 1u);
         }
         uint32_t published = PBIT_OP11_EPOCH_SLOTS;
-        CHECK(pbit_op11_epoch_publish_xor(&pool, writer, &delta, &published),
-              "epoch_publish_xor succeeds with bounded 304 slots");
+        CHECK(pbit_op_epoch_publish_xor_live(&pool, writer, &delta, &published),
+              "epoch_publish_xor_live succeeds with bounded 304 slots");
         CHECK(published < PBIT_OP11_EPOCH_SLOTS && published != pin_slots[0],
               "published slot never clobbers pinned observer");
         pbit_op11_n5_xor(&total_delta, &delta);
@@ -316,9 +317,9 @@ static int test_epoch_reclaim_n5_track_e(void) {
         if (pin_slots[r] < PBIT_OP11_EPOCH_SLOTS) {
             CHECK(pbit_op11_n5_equal(&slots[pin_slots[r]], &saved_pins[r]),
                   "pinned reader snapshot preserved bit-for-bit across epochs");
-            pbit_op11_epoch_pin_exit(&pool, r);
+            pbit_op_epoch_pin_exit_live(&pool, r);
         }
-        pin_slots[r] = pbit_op11_epoch_pin_enter(&pool, r);
+        pin_slots[r] = pbit_op_epoch_pin_enter_live(&pool, r);
         saved_pins[r] = slots[pin_slots[r]];
     }
 
@@ -329,10 +330,10 @@ static int test_epoch_reclaim_n5_track_e(void) {
         if (pin_slots[q] < PBIT_OP11_EPOCH_SLOTS) {
             CHECK(pbit_op11_n5_equal(&slots[pin_slots[q]], &saved_pins[q]),
                   "active pinned reader intact");
-            pbit_op11_epoch_pin_exit(&pool, q);
+            pbit_op_epoch_pin_exit_live(&pool, q);
         }
     }
-    pbit_op11_epoch_pin_exit(&pool, 0u);
+    pbit_op_epoch_pin_exit_live(&pool, 0u);
 
     /* Exact 128 B N5 XOR rewind from latest root recovers initial master bit-for-bit. */
     pbit_op11_n5_snapshot_t rewound = slots[pool.root];
@@ -360,12 +361,12 @@ static int test_hwm1_88_bidirectional_track_g(void) {
         pbit_op11_hwm1_rx_t snapshot = rx;
         pbit_op11_hwm1_frame88_t frame;
         uint64_t y = p ^ ((uint64_t)dir << 63);
-        CHECK(pbit_op11_hwm1_seal(k_out, k_in, dir, 0u, y, p, 0u, &frame), "seal88 ok");
+        CHECK(pbit_op_hwm1_seal_live(k_out, k_in, dir, 0u, y, p, 0u, &frame), "seal88 live ok");
         for (uint32_t bit = 0u; bit < 704u; ++bit) {
             pbit_op11_hwm1_frame88_t mut = frame;
             uint8_t *bytes = (uint8_t *)&mut;
             bytes[bit >> 3] ^= (uint8_t)(1u << (bit & 7u));
-            CHECK(!pbit_op11_hwm1_verify(k_out, k_in, mut, dir, p, 0u, &rx),
+            CHECK(!pbit_op_hwm1_verify_live(k_out, k_in, mut, dir, p, 0u, &rx),
                   "single-bit tamper rejected");
             CHECK(memcmp(&rx, &snapshot, sizeof(rx)) == 0,
                   "fail-closed rx unchanged on tamper");
@@ -373,19 +374,19 @@ static int test_hwm1_88_bidirectional_track_g(void) {
         /* Wrong key, wrong direction, wrong suite, wrong link */
         pbit_op11_hwm1_key_t bad_in = k_in; bad_in.d ^= 1u;
         pbit_op11_hwm1_key_t bad_out = k_out; bad_out.a ^= 1u;
-        CHECK(!pbit_op11_hwm1_verify(k_out, bad_in, frame, dir, p, 0u, &rx), "bad inner key rejected");
-        CHECK(!pbit_op11_hwm1_verify(bad_out, k_in, frame, dir, p, 0u, &rx), "bad outer key rejected");
-        CHECK(!pbit_op11_hwm1_verify(k_out, k_in, frame, 1u - dir, p, 0u, &rx), "wrong dir rejected");
-        CHECK(!pbit_op11_hwm1_verify(k_out, k_in, frame, dir, p, 1u, &rx), "wrong suite rejected");
+        CHECK(!pbit_op_hwm1_verify_live(k_out, bad_in, frame, dir, p, 0u, &rx), "bad inner key rejected");
+        CHECK(!pbit_op_hwm1_verify_live(bad_out, k_in, frame, dir, p, 0u, &rx), "bad outer key rejected");
+        CHECK(!pbit_op_hwm1_verify_live(k_out, k_in, frame, 1u - dir, p, 0u, &rx), "wrong dir rejected");
+        CHECK(!pbit_op_hwm1_verify_live(k_out, k_in, frame, dir, p, 1u, &rx), "wrong suite rejected");
         if (dir) {
-            CHECK(!pbit_op11_hwm1_verify(k_out, k_in, frame, dir, p ^ 1u, 0u, &rx), "wrong link rejected");
+            CHECK(!pbit_op_hwm1_verify_live(k_out, k_in, frame, dir, p ^ 1u, 0u, &rx), "wrong link rejected");
         }
         CHECK(memcmp(&rx, &snapshot, sizeof(rx)) == 0, "rx unchanged after all rejections");
 
         /* Authentic accept + immediate replay rejection */
-        CHECK(pbit_op11_hwm1_verify(k_out, k_in, frame, dir, p, 0u, &rx), "authentic accept");
+        CHECK(pbit_op_hwm1_verify_live(k_out, k_in, frame, dir, p, 0u, &rx), "authentic accept");
         CHECK(rx.next == 1u && rx.accepted == y && rx.guard == 52u, "rx state updated");
-        CHECK(!pbit_op11_hwm1_verify(k_out, k_in, frame, dir, p, 0u, &rx), "replay rejected");
+        CHECK(!pbit_op_hwm1_verify_live(k_out, k_in, frame, dir, p, 0u, &rx), "replay rejected");
         CHECK(rx.next == 1u && rx.accepted == y && rx.guard == 52u, "rx unchanged on replay");
     }
 
@@ -395,26 +396,46 @@ static int test_hwm1_88_bidirectional_track_g(void) {
     for (uint32_t seq = 0u; seq < 64u; ++seq) {
         uint64_t x = UINT64_C(0xABCD3456) * (uint64_t)(seq + 1u);
         pbit_op11_hwm1_frame88_t f0, f1, f2, f3;
-        CHECK(pbit_op11_hwm1_seal(b, a, 0u, seq, x, 0u, 0u, &f0), "hop1 req seal");
-        CHECK(pbit_op11_hwm1_verify(b, a, f0, 0u, 0u, 0u, &rx_in) && rx_in.accepted == x, "hop1 req verify");
-        CHECK(pbit_op11_hwm1_seal(d, c, 0u, seq, rx_in.accepted, 0u, 0u, &f1), "hop2 req seal");
-        CHECK(!pbit_op11_hwm1_verify(d, c, f0, 0u, 0u, 0u, &rx_mid), "cross-hop frame refused");
-        CHECK(pbit_op11_hwm1_verify(d, c, f1, 0u, 0u, 0u, &rx_mid) && rx_mid.accepted == x, "hop2 req verify");
-        CHECK(pbit_op11_hwm1_seal(d, c, 1u, seq, ~rx_mid.accepted, rx_mid.accepted, 0u, &f2), "hop2 rep seal");
-        CHECK(!pbit_op11_hwm1_verify(d, c, f2, 1u, x + 1u, 0u, &rx_back), "wrong reply link refused");
-        CHECK(pbit_op11_hwm1_verify(d, c, f2, 1u, x, 0u, &rx_back) && rx_back.accepted == ~x, "hop2 rep verify");
-        CHECK(pbit_op11_hwm1_seal(b, a, 1u, seq, rx_back.accepted, rx_in.accepted, 0u, &f3), "hop1 rep seal");
-        CHECK(pbit_op11_hwm1_verify(b, a, f3, 1u, x, 0u, &rx_out) && rx_out.accepted == ~x, "hop1 rep verify");
+        CHECK(pbit_op_hwm1_seal_live(b, a, 0u, seq, x, 0u, 0u, &f0), "hop1 req seal");
+        CHECK(pbit_op_hwm1_verify_live(b, a, f0, 0u, 0u, 0u, &rx_in) && rx_in.accepted == x, "hop1 req verify");
+        CHECK(pbit_op_hwm1_seal_live(d, c, 0u, seq, rx_in.accepted, 0u, 0u, &f1), "hop2 req seal");
+        CHECK(!pbit_op_hwm1_verify_live(d, c, f0, 0u, 0u, 0u, &rx_mid), "cross-hop frame refused");
+        CHECK(pbit_op_hwm1_verify_live(d, c, f1, 0u, 0u, 0u, &rx_mid) && rx_mid.accepted == x, "hop2 req verify");
+        CHECK(pbit_op_hwm1_seal_live(d, c, 1u, seq, ~rx_mid.accepted, rx_mid.accepted, 0u, &f2), "hop2 rep seal");
+        CHECK(!pbit_op_hwm1_verify_live(d, c, f2, 1u, x + 1u, 0u, &rx_back), "wrong reply link refused");
+        CHECK(pbit_op_hwm1_verify_live(d, c, f2, 1u, x, 0u, &rx_back) && rx_back.accepted == ~x, "hop2 rep verify");
+        CHECK(pbit_op_hwm1_seal_live(b, a, 1u, seq, rx_back.accepted, rx_in.accepted, 0u, &f3), "hop1 rep seal");
+        CHECK(pbit_op_hwm1_verify_live(b, a, f3, 1u, x, 0u, &rx_out) && rx_out.accepted == ~x, "hop1 rep verify");
     }
     pbit_op11_hwm1_frame88_t maxf;
-    CHECK(pbit_op11_hwm1_seal(b, a, 0u, 0x7FFFFFFEu, 9u, 0u, 0u, &maxf), "seq max-1 allowed");
-    CHECK(!pbit_op11_hwm1_seal(b, a, 0u, 0x7FFFFFFFu, 8u, 0u, 0u, &maxf), "seq ceiling fail-closed");
+    CHECK(pbit_op_hwm1_seal_live(b, a, 0u, 0x7FFFFFFEu, 9u, 0u, 0u, &maxf), "seq max-1 allowed");
+    CHECK(!pbit_op_hwm1_seal_live(b, a, 0u, 0x7FFFFFFFu, 8u, 0u, 0u, &maxf), "seq ceiling fail-closed");
+
+    /* 3. Live pbit_core 64-byte HWM1 seal + fail-closed verify round-trip */
+    pbit_init(1000ULL, 0x51A701239E3779B9ULL);
+    uint64_t bsink = pbit_probe_batch(7ULL, 1000ULL, 64u, NULL, NULL);
+    PbitHwm1Frame64 f64;
+    pbit_hwm1_seal_frame(7ULL, 1000ULL, 64ULL, bsink, &f64);
+    CHECK(pbit_hwm1_verify_frame(&f64, bsink) == 1, "pbit_hwm1_verify_frame authentic");
+    f64.daat_seal[2] ^= 1ULL;
+    CHECK(pbit_hwm1_verify_frame(&f64, bsink) == 0, "pbit_hwm1_verify_frame rejects tamper");
+
+    /* 4. Live pbit_rewind fail-closed vault tamper check */
+    CHECK(pbit_write(0ULL, 12345ULL, 0xCAFEBABE12345678ULL, PBIT_N3A_DIRECT) == 0, "pbit_write ok");
+    uint32_t slot = g_undo[g_undo_len - 1u].slot_idx;
+    g_vault[slot].carrier.lane[0] ^= 1u;
+    CHECK(pbit_rewind(1u) == -1, "pbit_rewind fails closed on tampered vault");
+    g_vault[slot].carrier.lane[0] ^= 1u;
+    CHECK(pbit_rewind(1u) == 1, "pbit_rewind succeeds on authentic vault");
     return 0;
 }
 
 int main(void) {
-    int rc = pbit_op_crystals_r11_selftest();
-    CHECK(rc == 0, "pbit_op_crystals_r11_selftest()");
+    /* Verify zero ABI regression on core pbit selftest */
+    PbitSelftestReport *core_rep = pbit_selftest(1000ULL);
+    CHECK(core_rep->passed == 1u && core_rep->selftest_hash == 0xad7e6e0eu, "core pbit_selftest parity");
+    int rc = pbit_op_crystals_r11_selftest_live();
+    CHECK(rc == 0, "pbit_op_crystals_r11_selftest_live()");
     if (test_hilbert_track_d() != 0) return 2;
     if (test_alu_ntt_quad_track_f() != 0) return 3;
     if (test_sc049_16384_track_d_r9() != 0) return 4;

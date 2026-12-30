@@ -29,6 +29,8 @@
 #define PBIT_EXPORT
 #endif
 
+#include "pbit_op_crystals_r11.h"
+
 #define PBIT_BITS_PER_PETABIT   1000000000000000ULL  /* 10^15 bits = 125 TB logical address span */
 #define PBIT_PHASE_M            1474560000ULL        /* 22,500 * 2^16 exact integer phase lattice */
 #define PBIT_VACUUM_WORD        0x3F800000u          /* IEEE-754 +1.0f normal-shell base */
@@ -129,21 +131,7 @@ static PbitSelftestReport g_last_report;
 _Static_assert(sizeof(g_vault) + sizeof(g_undo) + sizeof(g_imp9_seal) <= 262144u,
                "Resident slab must stay strictly inside 256 KiB L2 roofline");
 
-/* Compile-time ROM Fibonacci table (F_2 .. F_93 <= 2^64-1): 0 init cost, 0 branches */
-static const uint64_t k_fib[92] = {
-    1ULL, 2ULL, 3ULL, 5ULL, 8ULL, 13ULL, 21ULL, 34ULL,
-    55ULL, 89ULL, 144ULL, 233ULL, 377ULL, 610ULL, 987ULL, 1597ULL,
-    2584ULL, 4181ULL, 6765ULL, 10946ULL, 17711ULL, 28657ULL, 46368ULL, 75025ULL,
-    121393ULL, 196418ULL, 317811ULL, 514229ULL, 832040ULL, 1346269ULL, 2178309ULL, 3524578ULL,
-    5702887ULL, 9227465ULL, 14930352ULL, 24157817ULL, 39088169ULL, 63245986ULL, 102334155ULL, 165580141ULL,
-    267914296ULL, 433494437ULL, 701408733ULL, 1134903170ULL, 1836311903ULL, 2971215073ULL, 4807526976ULL, 7778742049ULL,
-    12586269025ULL, 20365011074ULL, 32951280099ULL, 53316291173ULL, 86267571272ULL, 139583862445ULL, 225851433717ULL, 365435296162ULL,
-    591286729879ULL, 956722026041ULL, 1548008755920ULL, 2504730781961ULL, 4052739537881ULL, 6557470319842ULL, 10610209857723ULL, 17167680177565ULL,
-    27777890035288ULL, 44945570212853ULL, 72723460248141ULL, 117669030460994ULL, 190392490709135ULL, 308061521170129ULL, 498454011879264ULL, 806515533049393ULL,
-    1304969544928657ULL, 2111485077978050ULL, 3416454622906707ULL, 5527939700884757ULL, 8944394323791464ULL, 14472334024676221ULL, 23416728348467685ULL, 37889062373143906ULL,
-    61305790721611591ULL, 99194853094755497ULL, 160500643816367088ULL, 259695496911122585ULL, 420196140727489673ULL, 679891637638612258ULL, 1100087778366101931ULL, 1779979416004714189ULL,
-    2880067194370816120ULL, 4660046610375530309ULL, 7540113804746346429ULL, 12200160415121876738ULL
-};
+/* Zero-LUT register-only Fibonacci recurrence (F_2 .. F_93 <= 2^64-1): 0 LUT bytes, 0 memory loads */
 
 /* ── Freestanding Exact Math & Bit Helpers (Zero libm / libc) ─────────────── */
 
@@ -265,27 +253,31 @@ PBIT_EXPORT void pbit_hilbert48_decode(uint64_t key48, uint32_t *qx, uint32_t *q
     *qz = x2 & 0xFFFFu;
 }
 
-/* ── 2. Fast ROM-Backed 64-Bit Fibonacci Zeckendorf Representation ────────── */
+/* ── 2. Zero-LUT Register-Only 64-Bit Fibonacci Zeckendorf Representation ─── */
 
 static void pbit_zeckendorf_encode(uint64_t n, uint64_t *lo_out, uint64_t *hi_out) {
     if (n == 0ULL) { *lo_out = 0ULL; *hi_out = 0ULL; return; }
-    /* Binary search tight upper bound in k_fib[0..91] (7 steps max vs 92 blind steps) */
-    int lo_idx = 0, hi_idx = 91;
-    while (lo_idx < hi_idx) {
-        int mid = (lo_idx + hi_idx + 1) >> 1;
-        if (k_fib[mid] <= n) lo_idx = mid;
-        else hi_idx = mid - 1;
+    uint64_t f_prev = 1ULL; /* F_1 = 1 */
+    uint64_t f_cur  = 1ULL; /* F_2 = 1 (idx = 0) */
+    int idx = 0;
+    while (idx < 91 && f_prev <= n - f_cur) {
+        uint64_t next = f_cur + f_prev;
+        f_prev = f_cur;
+        f_cur = next;
+        idx++;
     }
     uint64_t lo = 0ULL, hi = 0ULL;
     uint64_t rem = n;
-    for (int i = lo_idx; i >= 0 && rem != 0ULL; i--) {
-        uint64_t f = k_fib[i];
-        if (f <= rem) {
-            rem -= f;
-            if (i < 64) lo |= (1ULL << i);
-            else        hi |= (1ULL << (i - 64));
-            i--; /* Zeckendorf non-adjacency invariant: next index can never be taken */
+    while (idx >= 0 && rem != 0ULL) {
+        if (f_cur <= rem) {
+            rem -= f_cur;
+            if (idx < 64) lo |= (1ULL << idx);
+            else          hi |= (1ULL << (idx - 64));
         }
+        uint64_t prev_prev = f_cur - f_prev;
+        f_cur = f_prev;
+        f_prev = prev_prev;
+        idx--;
     }
     *lo_out = lo;
     *hi_out = hi;
@@ -293,32 +285,15 @@ static void pbit_zeckendorf_encode(uint64_t n, uint64_t *lo_out, uint64_t *hi_ou
 
 static uint64_t pbit_zeckendorf_decode(uint64_t lo, uint64_t hi) {
     uint64_t sum = 0ULL;
-    uint64_t m = lo;
-    while (m) {
-        uint64_t lsb = m & (~m + 1ULL);
-        int idx = 0;
-        uint64_t t = lsb;
-        if (t >> 32) { idx += 32; t >>= 32; }
-        if (t >> 16) { idx += 16; t >>= 16; }
-        if (t >> 8)  { idx += 8;  t >>= 8;  }
-        if (t >> 4)  { idx += 4;  t >>= 4;  }
-        if (t >> 2)  { idx += 2;  t >>= 2;  }
-        if (t >> 1)  { idx += 1; }
-        sum += k_fib[idx];
-        m ^= lsb;
-    }
-    m = hi;
-    while (m) {
-        uint64_t lsb = m & (~m + 1ULL);
-        int idx = 0;
-        uint64_t t = lsb;
-        if (t >> 16) { idx += 16; t >>= 16; }
-        if (t >> 8)  { idx += 8;  t >>= 8;  }
-        if (t >> 4)  { idx += 4;  t >>= 4;  }
-        if (t >> 2)  { idx += 2;  t >>= 2;  }
-        if (t >> 1)  { idx += 1; }
-        if (64 + idx < 92) sum += k_fib[64 + idx];
-        m ^= lsb;
+    uint64_t f_prev = 1ULL; /* F_1 = 1 */
+    uint64_t f_cur  = 1ULL; /* F_2 = 1 */
+    for (int i = 0; i < 92; ++i) {
+        uint64_t bit = (i < 64) ? ((lo >> i) & 1ULL) : ((hi >> (i - 64)) & 1ULL);
+        sum += (0ULL - bit) & f_cur;
+        if (i == 91 || (i >= 63 && hi == 0ULL)) break;
+        uint64_t next = f_cur + f_prev;
+        f_prev = f_cur;
+        f_cur = next;
     }
     return sum;
 }
@@ -499,8 +474,14 @@ PBIT_EXPORT int32_t pbit_write(uint64_t bank_id, uint64_t coord, uint64_t payloa
     return 0;
 }
 
-/* Exact O(1) involutory N2 rewind (restores previous Pass H carrier & IMP-9 seal bit-for-bit) */
+/* Fail-closed HWM1 vault integrity check prior to N2/N5 rewind */
+static inline int pbit_hwm1_verify_vault(void) {
+    return pbit_imp9_verify_vault();
+}
+
+/* Exact O(1) involutory N2 rewind (fail-closed HWM1/IMP-9 integrity check before unwind) */
 PBIT_EXPORT int32_t pbit_rewind(uint32_t steps) {
+    if (!pbit_hwm1_verify_vault()) return -1;
     uint32_t done = 0u;
     while (done < steps && g_undo_len > 0u) {
         PbitUndoEntry *u = &g_undo[--g_undo_len];
@@ -623,6 +604,122 @@ PBIT_EXPORT void pbit_hwm1_seal_frame(
     out_frame->daat_seal[1] = s1;
     out_frame->daat_seal[2] = s2;
     out_frame->daat_seal[3] = s3;
+}
+
+/* Fail-closed constant-time inbound HWM1 Da'at-20 64-byte frame verification */
+PBIT_EXPORT int32_t pbit_hwm1_verify_frame(
+    const PbitHwm1Frame64 *frame, uint64_t batch_sink
+) {
+    if (!frame) return 0;
+    PbitHwm1Frame64 exp;
+    pbit_hwm1_seal_frame(frame->bank_id, frame->start_coord, frame->count, batch_sink, &exp);
+    uint64_t diff = (uint64_t)(frame->magic ^ exp.magic)
+                  | (uint64_t)(frame->flags ^ exp.flags)
+                  | (frame->daat_seal[0] ^ exp.daat_seal[0])
+                  | (frame->daat_seal[1] ^ exp.daat_seal[1])
+                  | (frame->daat_seal[2] ^ exp.daat_seal[2])
+                  | (frame->daat_seal[3] ^ exp.daat_seal[3]);
+    return (diff == 0ULL && (exp.flags & 1u) != 0u) ? 1 : 0;
+}
+
+/* ── 5b. Live OMEGA-PRIME (OP-R9 / OP-R11) Crystal Front-Door Entrypoints ─── */
+
+PBIT_EXPORT uint32_t pbit_op_hilbert_runs12_live(uint16_t word12) {
+    return pbit_op11_hilbert_runs12(word12);
+}
+
+PBIT_EXPORT uint64_t pbit_op_hilbert_hist_step_live(uint64_t hist, uint32_t lane_bits, uint16_t word12) {
+    return pbit_op11_hilbert_hist_add(hist, lane_bits, pbit_op11_hilbert_runs12(word12));
+}
+
+PBIT_EXPORT uint32_t pbit_op_hilbert_hist_max_live(uint64_t hist, uint32_t lane_bits) {
+    return pbit_op11_hilbert_hist_max(hist, lane_bits);
+}
+
+PBIT_EXPORT void pbit_op_kara1024_live(
+    pbit_op11_u2048_t *out, const pbit_op11_u1024_t *a, const pbit_op11_u1024_t *b
+) {
+    if (!out || !a || !b) return;
+    pbit_op11_kara1024(out, a, b);
+}
+
+PBIT_EXPORT int32_t pbit_op_wallace1024_live(
+    pbit_op11_u2048_t *out, const pbit_op11_u1024_t *a, const pbit_op11_u1024_t *b
+) {
+    return (int32_t)pbit_op11_wallace1024(out, a, b);
+}
+
+PBIT_EXPORT void pbit_op_mont1024_live(
+    pbit_op11_u1024_t *out, const pbit_op11_u1024_t *a,
+    const pbit_op11_u1024_t *b, const pbit_op11_u1024_t *m
+) {
+    if (!out || !a || !b || !m) return;
+    *out = pbit_op11_mont1024(a, b, m);
+}
+
+PBIT_EXPORT void pbit_op_ntt2048_live(uint32_t *v2048, uint32_t inverse) {
+    if (!v2048) return;
+    if (inverse) pbit_op11_intt2048(v2048);
+    else         pbit_op11_ntt2048(v2048);
+}
+
+PBIT_EXPORT uint32_t pbit_op_quad_detect_live(
+    uint32_t a, uint32_t b, uint32_t c, uint32_t fault_mask7, uint32_t *hidden_out
+) {
+    return pbit_op11_quad_detect_probe(a, b, c, fault_mask7, hidden_out);
+}
+
+PBIT_EXPORT int32_t pbit_op_sc049_init_live(pbit_op11_sc049_table_t *t, uint32_t p) {
+    return (int32_t)pbit_op11_sc049_init(t, p);
+}
+
+PBIT_EXPORT int32_t pbit_op_sc049_update_live(pbit_op11_sc049_table_t *t, uint32_t idx, uint32_t undo) {
+    return (int32_t)pbit_op11_sc049_update(t, idx, undo);
+}
+
+PBIT_EXPORT uint64_t pbit_op_sc049_quartic_drift_live(const pbit_op11_sc049_table_t *t) {
+    return pbit_op11_sc049_quartic_drift(t);
+}
+
+PBIT_EXPORT int32_t pbit_op_epoch_init_live(
+    pbit_op11_epoch_pool_t *pool, pbit_op11_n5_snapshot_t *slots304
+) {
+    return (int32_t)pbit_op11_epoch_init(pool, slots304);
+}
+
+PBIT_EXPORT uint32_t pbit_op_epoch_pin_enter_live(pbit_op11_epoch_pool_t *pool, uint32_t reader_id) {
+    return pbit_op11_epoch_pin_enter(pool, reader_id);
+}
+
+PBIT_EXPORT void pbit_op_epoch_pin_exit_live(pbit_op11_epoch_pool_t *pool, uint32_t reader_id) {
+    pbit_op11_epoch_pin_exit(pool, reader_id);
+}
+
+PBIT_EXPORT int32_t pbit_op_epoch_publish_xor_live(
+    pbit_op11_epoch_pool_t *pool, uint32_t writer_id,
+    const pbit_op11_n5_snapshot_t *delta, uint32_t *out_slot
+) {
+    return (int32_t)pbit_op11_epoch_publish_xor(pool, writer_id, delta, out_slot);
+}
+
+PBIT_EXPORT int32_t pbit_op_hwm1_seal_live(
+    pbit_op11_hwm1_key_t outer, pbit_op11_hwm1_key_t inner,
+    uint32_t dir, uint32_t seq, uint64_t data, uint64_t link, uint32_t suite,
+    pbit_op11_hwm1_frame88_t *out
+) {
+    return (int32_t)pbit_op11_hwm1_seal(outer, inner, dir, seq, data, link, suite, out);
+}
+
+PBIT_EXPORT int32_t pbit_op_hwm1_verify_live(
+    pbit_op11_hwm1_key_t outer, pbit_op11_hwm1_key_t inner,
+    pbit_op11_hwm1_frame88_t frame, uint32_t dir, uint64_t link, uint32_t suite,
+    pbit_op11_hwm1_rx_t *state
+) {
+    return (int32_t)pbit_op11_hwm1_verify(outer, inner, frame, dir, link, suite, state);
+}
+
+PBIT_EXPORT int32_t pbit_op_crystals_r11_selftest_live(void) {
+    return (int32_t)pbit_op_crystals_r11_selftest();
 }
 
 /* Legacy benchmark loop (bit-exact sink == 0x81fb71b461c449f0) */
