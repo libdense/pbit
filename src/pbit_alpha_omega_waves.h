@@ -85,4 +85,7 @@ static inline int pbit_alpha_omega_waves_selfcheck(void) {
     return 0;
 }
 
+/* Chain D: Alpha-Omega R = W ^ S SWAR64 [[5,1,3]] decoder, Jarzynski-Crooks & MERA UV split */
+#include "pbit_ao_rwxs_v1.h"
+
 #endif
