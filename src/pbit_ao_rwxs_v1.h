@@ -351,4 +351,7 @@ PBIT_RWXS_HD int64_t pbit_rwxs_r48_symp_osc_hmod(int64_t q, int64_t p) {
     return (int64_t)(uq * uq + uq * up + up * up);
 }
 
+/* Wave 3 God-Tier Wiring Group 2: W3-03 QCE, W3-04 Cyclotomic sde/CRT-RNS, W3-10 Haar-Kadanoff RG */
+#include "pbit_ao_rwxs_w3.h"
+
 #endif /* PBIT_AO_RWXS_V1_H */
