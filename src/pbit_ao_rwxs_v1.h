@@ -296,4 +296,56 @@ PBIT_RWXS_HD uint32_t pbit_rwxs_mvcc_quiet_apply(uint64_t *state,
     return 1u;
 }
 
+/* ============================================================================
+ * 5. Alpha-Omega v2 Extensions (R42 Ising Braid, R46 MPS Bond/Area Law,
+ *    R47 BFT Syndrome Vote & Frame CRDT, R48 Zero-Drift Symplectic Shadow H_mod)
+ * ============================================================================ */
+
+PBIT_RWXS_HD void pbit_rwxs_r42_ising_braid_z(uint64_t *px, uint64_t *pz, uint32_t q) {
+    uint64_t m = UINT64_C(1) << (q & 63u);
+    if ((*px & m) != 0ULL) *pz ^= m;
+}
+
+PBIT_RWXS_HD void pbit_rwxs_r42_ising_braid_xx(uint64_t *px, uint64_t *pz, uint32_t q0, uint32_t q1) {
+    uint64_t m0 = UINT64_C(1) << (q0 & 63u);
+    uint64_t m1 = UINT64_C(1) << (q1 & 63u);
+    uint64_t zpar = ((*pz & m0) != 0ULL ? 1ULL : 0ULL) ^ ((*pz & m1) != 0ULL ? 1ULL : 0ULL);
+    if (zpar != 0ULL) *px ^= (m0 | m1);
+}
+
+PBIT_RWXS_HD uint32_t pbit_rwxs_r46_mps_bond_sum(uint32_t chi_w, uint32_t chi_s) {
+    return chi_w + chi_s;
+}
+
+PBIT_RWXS_HD uint32_t pbit_rwxs_r47_bft_syndrome_vote(const uint32_t *syns, uint32_t n_nodes) {
+    uint32_t out = 0u;
+    uint32_t thresh = (n_nodes >> 1u) + 1u;
+    for (uint32_t b = 0u; b < 32u; ++b) {
+        uint32_t ones = 0u;
+        for (uint32_t i = 0u; i < n_nodes; ++i) ones += (syns[i] >> b) & 1u;
+        if (ones >= thresh) out |= (1u << b);
+    }
+    return out;
+}
+
+PBIT_RWXS_HD uint64_t pbit_rwxs_r47_frame_crdt_merge(uint64_t m1, uint64_t m2) {
+    return m1 | m2;
+}
+
+PBIT_RWXS_HD void pbit_rwxs_r48_symp_osc_step(int64_t *q, int64_t *p) {
+    int64_t qn = *q + *p;
+    int64_t pn = -(*q);
+    *q = qn; *p = pn;
+}
+
+PBIT_RWXS_HD void pbit_rwxs_r48_symp_osc_inv(int64_t *q, int64_t *p) {
+    int64_t q0 = -(*p);
+    int64_t p0 = *q - q0;
+    *q = q0; *p = p0;
+}
+
+PBIT_RWXS_HD int64_t pbit_rwxs_r48_symp_osc_hmod(int64_t q, int64_t p) {
+    return q * q + q * p + p * p;
+}
+
 #endif /* PBIT_AO_RWXS_V1_H */

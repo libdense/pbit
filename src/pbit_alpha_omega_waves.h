@@ -85,7 +85,38 @@ static inline int pbit_alpha_omega_waves_selfcheck(void) {
     return 0;
 }
 
-/* Chain D: Alpha-Omega R = W ^ S SWAR64 [[5,1,3]] decoder, Jarzynski-Crooks & MERA UV split */
+/* Chain D: Alpha-Omega R = W ^ S SWAR64 [[5,1,3]] decoder, Jarzynski-Crooks, MERA UV split & R42-R48 v2 */
 #include "pbit_ao_rwxs_v1.h"
+
+static inline int pbit_ao_rwxs_v2_live_selfcheck(void) {
+    /* Activate v1 (R24 MERA disentangle/entangle) + v2 (R42 Ising braid, R47 BFT vote, R48 symplectic H_mod) */
+    uint64_t irx = 0x1234ULL, irz = 0x5678ULL, uvx = 0x9ABCULL, uvz = 0xDEF0ULL;
+    pbit_rwxs_r24_mera_disentangle(&irx, &irz, &uvx, &uvz);
+    pbit_rwxs_r24_mera_entangle(&irx, &irz, &uvx, &uvz);
+    if (irx != 0x1234ULL || irz != 0x5678ULL || uvx != 0x9ABCULL || uvz != 0xDEF0ULL) return -1;
+
+    /* R42 Artin braid: XX ∘ Z ∘ XX == Z ∘ XX ∘ Z */
+    uint64_t lx = 0x3ULL, lz = 0x2ULL, rx = 0x3ULL, rz = 0x2ULL;
+    pbit_rwxs_r42_ising_braid_xx(&lx, &lz, 0u, 1u);
+    pbit_rwxs_r42_ising_braid_z(&lx, &lz, 0u);
+    pbit_rwxs_r42_ising_braid_xx(&lx, &lz, 0u, 1u);
+    pbit_rwxs_r42_ising_braid_z(&rx, &rz, 0u);
+    pbit_rwxs_r42_ising_braid_xx(&rx, &rz, 0u, 1u);
+    pbit_rwxs_r42_ising_braid_z(&rx, &rz, 0u);
+    if (lx != rx || lz != rz) return -2;
+
+    /* R47 BFT majority syndrome vote (5 nodes, 2 Byzantine) */
+    uint32_t syns[5] = {0x2Au, 0x2Au, 0x2Au, 0x15u, 0x3Fu};
+    if (pbit_rwxs_r47_bft_syndrome_vote(syns, 5u) != 0x2Au) return -3;
+
+    /* R48 Exact zero-drift symplectic oscillator H_mod forever + period-6 exact recurrence */
+    int64_t q = 7, p = -3, h0 = pbit_rwxs_r48_symp_osc_hmod(7, -3);
+    for (uint32_t s = 0u; s < 60u; ++s) {
+        pbit_rwxs_r48_symp_osc_step(&q, &p);
+        if (pbit_rwxs_r48_symp_osc_hmod(q, p) != h0) return -4;
+    }
+    if (q != 7 || p != -3) return -5;
+    return 0;
+}
 
 #endif
