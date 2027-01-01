@@ -1,4 +1,8 @@
 bin/pbit
+bin/engine6_cpu
+bin/engine6_pbit_manifold
+bin/e6_ptxas.log
 *.o
+*.olean
 *.tmp
 .DS_Store

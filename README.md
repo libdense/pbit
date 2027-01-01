@@ -51,6 +51,11 @@ make bench
 - **Freestanding WASM (`wasm/pbit.wasm`):** `11,191 B`, `0` external imports, bit-exact `selftest_hash = 0xad7e6e0e` matching both `-O0` and `-O3` native C11 (`0` Hilbert errors, `0` Zeckendorf errors, `0` parity errors, `0` vacuum involution errors, `0` rewind errors, `128/128` single-bit alterations refused).
 - **1-Exabit (`1,000` Petabits) Measured Throughput (Apple M1, `500,000` full probes):** `5.295 Mops/s` native C11 (`94.4 ms`) and `2.97 Mops/s` freestanding WASM (`168.1 ms`), identical sink `0x81fb71b461c449f0`, `237,600 B` resident slab, `0 B` base array.
 
+## Formal Proofs & Zettabit L2 GPU Gate
+
+- **Pure-Kernel Lean 4.37.1 (`proofs/PbitManifoldProofs.lean`, `make proofs`):** `import Init` only (`0` Mathlib, `0` `sorry`, `0` custom axioms, `0` `native_decide`/`bv_decide`, `-DwarningAsError=true`). Proves the exact `237,600 B` trace-invariant slab (`4096*40 + 1024*72 + 32`), non-tautology vault-growth witness (`resident_bytes_detects_vault_growth`), `IMP-9` incremental seal & exact `0.0`-error unwind, fail-closed full-vault boundary, hash-collision-safe multi-tenancy, exact 16 B Pass-H carrier & single-bit tamper rejection, symbolic `2^48` 3D Skilling Hilbert bijectivity + 4x16-bit SWAR lane-isolation bridge, and Zeckendorf uniqueness.
+- **Portable Dual-Arch `237,600 B` Zettabit L2 Slab Verifier (`cuda/engine6_pbit_manifold.cu`, `make verify-engine6`):** Dual ISO C11 + portable CUDA (`sm_75`/`sm_86`, `--fmad=false`, `0 B` PTX/SASS stack/spills, `0 B` hot disk writes, `10000 bp` Oracle v7 purity). Verifies `_Static_assert(sizeof(E6ResidentSlab237K) == 237600u)` over a `1`-zettabit (`10^21`-bit) coordinate span (`0 B` base array), `512/512` HWM1 + `128/128` Pass-H tamper refusal, `1,024`-step `memcmp==0` rewind, overflow rewind `IMP-9` safety, full-vault fail-closed boundary, and `4,096`-probe `CPU == RTX 3070` `Hwm1Frame64` bit-exact parity (`dig=4c075b38227a8794`, live GPU `15.07M` zettabit probes `dig=aa5a83002515d21a`).
+
 ## Lineage
 
 Part of the `colony.technology` and `aquarius` `softspace` stack (`draft-lmtlssss-softspace-04`, `aquarius` Paper 2.2.0 `doi:10.5281/zenodo.24958314`, and `jolt: From Warehouse to Generator`).
