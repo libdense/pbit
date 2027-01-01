@@ -318,6 +318,7 @@ PBIT_RWXS_HD uint32_t pbit_rwxs_r46_mps_bond_sum(uint32_t chi_w, uint32_t chi_s)
 }
 
 PBIT_RWXS_HD uint32_t pbit_rwxs_r47_bft_syndrome_vote(const uint32_t *syns, uint32_t n_nodes) {
+    if (!syns || n_nodes == 0u) return 0u;
     uint32_t out = 0u;
     uint32_t thresh = (n_nodes >> 1u) + 1u;
     for (uint32_t b = 0u; b < 32u; ++b) {
@@ -333,19 +334,21 @@ PBIT_RWXS_HD uint64_t pbit_rwxs_r47_frame_crdt_merge(uint64_t m1, uint64_t m2) {
 }
 
 PBIT_RWXS_HD void pbit_rwxs_r48_symp_osc_step(int64_t *q, int64_t *p) {
-    int64_t qn = *q + *p;
-    int64_t pn = -(*q);
-    *q = qn; *p = pn;
+    uint64_t uq = (uint64_t)(*q), up = (uint64_t)(*p);
+    *q = (int64_t)(uq + up);
+    *p = (int64_t)(0ULL - uq);
 }
 
 PBIT_RWXS_HD void pbit_rwxs_r48_symp_osc_inv(int64_t *q, int64_t *p) {
-    int64_t q0 = -(*p);
-    int64_t p0 = *q - q0;
-    *q = q0; *p = p0;
+    uint64_t uq = (uint64_t)(*q), up = (uint64_t)(*p);
+    uint64_t uq0 = 0ULL - up;
+    *q = (int64_t)uq0;
+    *p = (int64_t)(uq - uq0);
 }
 
 PBIT_RWXS_HD int64_t pbit_rwxs_r48_symp_osc_hmod(int64_t q, int64_t p) {
-    return q * q + q * p + p * p;
+    uint64_t uq = (uint64_t)q, up = (uint64_t)p;
+    return (int64_t)(uq * uq + uq * up + up * up);
 }
 
 #endif /* PBIT_AO_RWXS_V1_H */
