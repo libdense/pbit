@@ -240,7 +240,19 @@ static PBIT_QM_NOINLINE uint32_t run_negative_controls(void) {
         bool v_key  = pbit_qm_hwm1_verify(&bad_key, &f, PBIT_QM_HWM1_DIR_INBOUND, 0xC301U);
         bool v_ok   = pbit_qm_hwm1_verify(&rx, &f, PBIT_QM_HWM1_DIR_INBOUND, 0xC301U);
         bool v_rep  = pbit_qm_hwm1_verify(&rx, &f, PBIT_QM_HWM1_DIR_INBOUND, 0xC301U);
-        if (s_ok && !v_tamp && !v_dir && !v_op && !v_key && v_ok && !v_rep) {
+        PbitQmHwmState wrap_st;
+        pbit_qm_hwm_state_init(&wrap_st, UINT64_C(0x50424954514D4B45), PBIT_QM_HWM1_DOMAIN_TAG);
+        wrap_st.last_seq_out = UINT64_MAX;
+        bool v_wrap = pbit_qm_hwm1_seal(&wrap_st, &bf, PBIT_QM_HWM1_DIR_INBOUND, 0xC301U, 1ULL, 0ULL, 0ULL);
+        PbitQmVec3 st_big = pbit_qm_wigner_stab_state(1200000007U);
+        PbitQmEis w_big = pbit_qm_wigner_state_expect(&st_big, UINT32_MAX, UINT32_MAX - 1U);
+        bool edge_ok = (pbit_qm_mod3_small(UINT32_MAX) == 0U) &&
+                       (pbit_qm_mod3_small(UINT32_MAX - 1U) == 2U) &&
+                       (w_big.b == 0 && w_big.a >= 0) &&
+                       (pbit_qm_hwm1_mac64(NULL, 1ULL) == 0ULL) &&
+                       (pbit_qm_ckw_cayley_det(NULL) == 0LL) &&
+                       !pbit_qm_mat3_eq(NULL, NULL);
+        if (s_ok && !v_tamp && !v_dir && !v_op && !v_key && v_ok && !v_rep && !v_wrap && edge_ok) {
             nc |= (1U << 7U);
         }
     }

@@ -27,12 +27,21 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __CUDACC__
+#define PBIT_QM_HD static __host__ __device__ __forceinline__
+#else
+#define PBIT_QM_HD static inline
+#endif
+
 #if defined(__cplusplus)
 #define PBIT_QM_STATIC_ASSERT(cond, msg) static_assert((cond), msg)
 #elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 #define PBIT_QM_STATIC_ASSERT(cond, msg) _Static_assert((cond), msg)
 #else
-#define PBIT_QM_STATIC_ASSERT(cond, msg)
+#define PBIT_QM_SA_JOIN2(a, b) a##b
+#define PBIT_QM_SA_JOIN(a, b) PBIT_QM_SA_JOIN2(a, b)
+#define PBIT_QM_STATIC_ASSERT(cond, msg) \
+    typedef char PBIT_QM_SA_JOIN(pbit_qm_sa_unused_, __LINE__)[(cond) ? 1 : -1]
 #endif
 
 #define PBIT_QM_HWM1_MAGIC        0x48574D31U
@@ -130,74 +139,79 @@ PBIT_QM_STATIC_ASSERT(sizeof(PbitQmCkwCert) == 32U, "PbitQmCkwCert must be 32 B 
  * 2. Branchless UB-Free Integer & Eisenstein Primitives (Zero LUT, Zero Div/Mod)
  * ============================================================================ */
 
-static inline uint32_t pbit_qm_ct_is_zero64(uint64_t x) {
+PBIT_QM_HD uint32_t pbit_qm_ct_is_zero64(uint64_t x) {
     uint64_t nz = (x | (0ULL - x)) >> 63U;
     return (uint32_t)(1ULL ^ nz);
 }
 
-static inline int64_t pbit_qm_i64_add(int64_t a, int64_t b) {
+PBIT_QM_HD int64_t pbit_qm_i64_add(int64_t a, int64_t b) {
     return (int64_t)((uint64_t)a + (uint64_t)b);
 }
 
-static inline int64_t pbit_qm_i64_sub(int64_t a, int64_t b) {
+PBIT_QM_HD int64_t pbit_qm_i64_sub(int64_t a, int64_t b) {
     return (int64_t)((uint64_t)a - (uint64_t)b);
 }
 
-static inline int64_t pbit_qm_i64_mul(int64_t a, int64_t b) {
+PBIT_QM_HD int64_t pbit_qm_i64_mul(int64_t a, int64_t b) {
     return (int64_t)((uint64_t)a * (uint64_t)b);
 }
 
-static inline int64_t pbit_qm_i64_abs(int64_t x) {
+PBIT_QM_HD int64_t pbit_qm_i64_abs(int64_t x) {
     return (x < 0LL) ? pbit_qm_i64_sub(0LL, x) : x;
 }
 
-static inline int64_t pbit_qm_neg_part(int64_t x) {
+PBIT_QM_HD int64_t pbit_qm_neg_part(int64_t x) {
     return (x < 0LL) ? pbit_qm_i64_sub(0LL, x) : 0LL;
 }
 
-static inline int32_t pbit_qm_i32_add(int32_t a, int32_t b) {
+PBIT_QM_HD int32_t pbit_qm_i32_add(int32_t a, int32_t b) {
     return (int32_t)((uint32_t)a + (uint32_t)b);
 }
 
-static inline int32_t pbit_qm_i32_sub(int32_t a, int32_t b) {
+PBIT_QM_HD int32_t pbit_qm_i32_sub(int32_t a, int32_t b) {
     return (int32_t)((uint32_t)a - (uint32_t)b);
 }
 
-static inline int32_t pbit_qm_i32_mul(int32_t a, int32_t b) {
+PBIT_QM_HD int32_t pbit_qm_i32_mul(int32_t a, int32_t b) {
     return (int32_t)((uint32_t)a * (uint32_t)b);
 }
 
-static inline uint32_t pbit_qm_mod3_small(uint32_t x) {
-    while (x >= 3U) {
-        x -= 3U;
-    }
+PBIT_QM_HD uint32_t pbit_qm_mod3_small(uint32_t x) {
+    /* O(1) branchless SWAR bit-fold exact for ALL uint32_t (2^(2k) == 1 mod 3). */
+    x = (x >> 16U) + (x & 0xFFFFU);
+    x = (x >> 8U) + (x & 0xFFU);
+    x = (x >> 4U) + (x & 0xFU);
+    x = (x >> 2U) + (x & 0x3U);
+    x = (x >> 2U) + (x & 0x3U);
+    x = (x >> 2U) + (x & 0x3U);
+    x -= 3U & (0U - ((x + 1U) >> 2U));
     return x;
 }
 
-static inline uint64_t pbit_qm_splitmix64(uint64_t x) {
+PBIT_QM_HD uint64_t pbit_qm_splitmix64(uint64_t x) {
     x += UINT64_C(0x9E3779B97F4A7C15);
     x = (x ^ (x >> 30U)) * UINT64_C(0xBF58476D1CE4E5B9);
     x = (x ^ (x >> 27U)) * UINT64_C(0x94D049BB133111EB);
     return x ^ (x >> 31U);
 }
 
-static inline uint64_t pbit_qm_rotl64(uint64_t x, uint32_t r) {
+PBIT_QM_HD uint64_t pbit_qm_rotl64(uint64_t x, uint32_t r) {
     uint32_t s = r & 63U;
     return (s == 0U) ? x : ((x << s) | (x >> (64U - s)));
 }
 
-static inline PbitQmEis pbit_qm_eis_make(int64_t a, int64_t b) {
+PBIT_QM_HD PbitQmEis pbit_qm_eis_make(int64_t a, int64_t b) {
     PbitQmEis r;
     r.a = (int32_t)a;
     r.b = (int32_t)b;
     return r;
 }
 
-static inline PbitQmEis pbit_qm_eis_add(PbitQmEis x, PbitQmEis y) {
+PBIT_QM_HD PbitQmEis pbit_qm_eis_add(PbitQmEis x, PbitQmEis y) {
     return pbit_qm_eis_make(pbit_qm_i32_add(x.a, y.a), pbit_qm_i32_add(x.b, y.b));
 }
 
-static inline PbitQmEis pbit_qm_eis_mul(PbitQmEis x, PbitQmEis y) {
+PBIT_QM_HD PbitQmEis pbit_qm_eis_mul(PbitQmEis x, PbitQmEis y) {
     int32_t aa = pbit_qm_i32_mul(x.a, y.a);
     int32_t bb = pbit_qm_i32_mul(x.b, y.b);
     int32_t ab = pbit_qm_i32_mul(x.a, y.b);
@@ -206,11 +220,11 @@ static inline PbitQmEis pbit_qm_eis_mul(PbitQmEis x, PbitQmEis y) {
                             pbit_qm_i32_sub(pbit_qm_i32_add(ab, ba), bb));
 }
 
-static inline PbitQmEis pbit_qm_eis_conj(PbitQmEis x) {
+PBIT_QM_HD PbitQmEis pbit_qm_eis_conj(PbitQmEis x) {
     return pbit_qm_eis_make(pbit_qm_i32_sub(x.a, x.b), pbit_qm_i32_sub(0, x.b));
 }
 
-static inline int64_t pbit_qm_eis_norm_sq(PbitQmEis x) {
+PBIT_QM_HD int64_t pbit_qm_eis_norm_sq(PbitQmEis x) {
     int64_t xa = (int64_t)x.a;
     int64_t xb = (int64_t)x.b;
     return pbit_qm_i64_add(pbit_qm_i64_sub(pbit_qm_i64_mul(xa, xa),
@@ -218,18 +232,18 @@ static inline int64_t pbit_qm_eis_norm_sq(PbitQmEis x) {
                            pbit_qm_i64_mul(xb, xb));
 }
 
-static inline bool pbit_qm_eis_eq(PbitQmEis x, PbitQmEis y) {
+PBIT_QM_HD bool pbit_qm_eis_eq(PbitQmEis x, PbitQmEis y) {
     return (x.a == y.a) && (x.b == y.b);
 }
 
-static inline PbitQmEis pbit_qm_eis_pow_omega(uint32_t k) {
+PBIT_QM_HD PbitQmEis pbit_qm_eis_pow_omega(uint32_t k) {
     uint32_t r = pbit_qm_mod3_small(k);
     if (r == 0U) { return pbit_qm_eis_make(1LL, 0LL); }
     if (r == 1U) { return pbit_qm_eis_make(0LL, 1LL); }
     return pbit_qm_eis_make(-1LL, -1LL);
 }
 
-static inline PbitQmMat3 pbit_qm_mat3_zero(void) {
+PBIT_QM_HD PbitQmMat3 pbit_qm_mat3_zero(void) {
     PbitQmMat3 z;
     for (uint32_t r = 0U; r < 3U; ++r) {
         for (uint32_t c = 0U; c < 3U; ++c) {
@@ -239,7 +253,8 @@ static inline PbitQmMat3 pbit_qm_mat3_zero(void) {
     return z;
 }
 
-static inline PbitQmMat3 pbit_qm_mat3_mul(const PbitQmMat3 *A, const PbitQmMat3 *B) {
+PBIT_QM_HD PbitQmMat3 pbit_qm_mat3_mul(const PbitQmMat3 *A, const PbitQmMat3 *B) {
+    if (A == NULL || B == NULL) { return pbit_qm_mat3_zero(); }
     PbitQmMat3 out;
     for (uint32_t r = 0U; r < 3U; ++r) {
         for (uint32_t c = 0U; c < 3U; ++c) {
@@ -253,7 +268,8 @@ static inline PbitQmMat3 pbit_qm_mat3_mul(const PbitQmMat3 *A, const PbitQmMat3 
     return out;
 }
 
-static inline PbitQmMat3 pbit_qm_mat3_dag(const PbitQmMat3 *A) {
+PBIT_QM_HD PbitQmMat3 pbit_qm_mat3_dag(const PbitQmMat3 *A) {
+    if (A == NULL) { return pbit_qm_mat3_zero(); }
     PbitQmMat3 out;
     for (uint32_t r = 0U; r < 3U; ++r) {
         for (uint32_t c = 0U; c < 3U; ++c) {
@@ -263,11 +279,13 @@ static inline PbitQmMat3 pbit_qm_mat3_dag(const PbitQmMat3 *A) {
     return out;
 }
 
-static inline PbitQmEis pbit_qm_mat3_trace(const PbitQmMat3 *A) {
+PBIT_QM_HD PbitQmEis pbit_qm_mat3_trace(const PbitQmMat3 *A) {
+    if (A == NULL) { return pbit_qm_eis_make(0LL, 0LL); }
     return pbit_qm_eis_add(pbit_qm_eis_add(A->m[0][0], A->m[1][1]), A->m[2][2]);
 }
 
-static inline PbitQmEis pbit_qm_mat3_trace_mul(const PbitQmMat3 *A, const PbitQmMat3 *B) {
+PBIT_QM_HD PbitQmEis pbit_qm_mat3_trace_mul(const PbitQmMat3 *A, const PbitQmMat3 *B) {
+    if (A == NULL || B == NULL) { return pbit_qm_eis_make(0LL, 0LL); }
     PbitQmEis acc = pbit_qm_eis_make(0LL, 0LL);
     for (uint32_t i = 0U; i < 3U; ++i) {
         for (uint32_t j = 0U; j < 3U; ++j) {
@@ -277,7 +295,8 @@ static inline PbitQmEis pbit_qm_mat3_trace_mul(const PbitQmMat3 *A, const PbitQm
     return acc;
 }
 
-static inline bool pbit_qm_mat3_eq(const PbitQmMat3 *A, const PbitQmMat3 *B) {
+PBIT_QM_HD bool pbit_qm_mat3_eq(const PbitQmMat3 *A, const PbitQmMat3 *B) {
+    if (A == NULL || B == NULL) { return false; }
     for (uint32_t r = 0U; r < 3U; ++r) {
         for (uint32_t c = 0U; c < 3U; ++c) {
             if (!pbit_qm_eis_eq(A->m[r][c], B->m[r][c])) { return false; }
@@ -290,7 +309,7 @@ static inline bool pbit_qm_mat3_eq(const PbitQmMat3 *A, const PbitQmMat3 *B) {
  * 3. QM-05: Zauner d=2,3 SIC-POVM, Welch 2-Design & QBism Urgleichung
  * ============================================================================ */
 
-static inline PbitQmVec3 pbit_qm_hesse_ray(uint32_t q, uint32_t p) {
+PBIT_QM_HD PbitQmVec3 pbit_qm_hesse_ray(uint32_t q, uint32_t p) {
     uint32_t qm = pbit_qm_mod3_small(q);
     uint32_t pm = pbit_qm_mod3_small(p);
     uint32_t ph = pbit_qm_mod3_small(2U * qm * pm);
@@ -306,7 +325,8 @@ static inline PbitQmVec3 pbit_qm_hesse_ray(uint32_t q, uint32_t p) {
     return out;
 }
 
-static inline PbitQmEis pbit_qm_vec3_inner(const PbitQmVec3 *u, const PbitQmVec3 *v) {
+PBIT_QM_HD PbitQmEis pbit_qm_vec3_inner(const PbitQmVec3 *u, const PbitQmVec3 *v) {
+    if (u == NULL || v == NULL) { return pbit_qm_eis_make(0LL, 0LL); }
     PbitQmEis acc = pbit_qm_eis_make(0LL, 0LL);
     for (uint32_t i = 0U; i < 3U; ++i) {
         acc = pbit_qm_eis_add(acc, pbit_qm_eis_mul(pbit_qm_eis_conj(u->v[i]), v->v[i]));
@@ -314,7 +334,8 @@ static inline PbitQmEis pbit_qm_vec3_inner(const PbitQmVec3 *u, const PbitQmVec3
     return acc;
 }
 
-static inline PbitQmMat3 pbit_qm_vec3_outer(const PbitQmVec3 *v) {
+PBIT_QM_HD PbitQmMat3 pbit_qm_vec3_outer(const PbitQmVec3 *v) {
+    if (v == NULL) { return pbit_qm_mat3_zero(); }
     PbitQmMat3 out;
     for (uint32_t r = 0U; r < 3U; ++r) {
         for (uint32_t c = 0U; c < 3U; ++c) {
@@ -324,7 +345,7 @@ static inline PbitQmMat3 pbit_qm_vec3_outer(const PbitQmVec3 *v) {
     return out;
 }
 
-static inline PbitQmMat3 pbit_qm_zauner_u(void) {
+PBIT_QM_HD PbitQmMat3 pbit_qm_zauner_u(void) {
     PbitQmMat3 U;
     U.m[0][0] = pbit_qm_eis_make(1LL, 0LL);   U.m[0][1] = pbit_qm_eis_make(1LL, 0LL);  U.m[0][2] = pbit_qm_eis_make(1LL, 0LL);
     U.m[1][0] = pbit_qm_eis_make(-1LL, -1LL); U.m[1][1] = pbit_qm_eis_make(1LL, 0LL);  U.m[1][2] = pbit_qm_eis_make(0LL, 1LL);
@@ -332,7 +353,7 @@ static inline PbitQmMat3 pbit_qm_zauner_u(void) {
     return U;
 }
 
-static inline bool pbit_qm_verify_hesse_sic_and_zauner(int64_t *out_welch_pot) {
+PBIT_QM_HD bool pbit_qm_verify_hesse_sic_and_zauner(int64_t *out_welch_pot) {
     PbitQmVec3 rays[9];
     PbitQmMat3 sum_proj = pbit_qm_mat3_zero();
     for (uint32_t q = 0U; q < 3U; ++q) {
@@ -376,7 +397,7 @@ static inline bool pbit_qm_verify_hesse_sic_and_zauner(int64_t *out_welch_pot) {
     return true;
 }
 
-static inline bool pbit_qm_verify_qbism_d3(const PbitQmMat3 *rho, const PbitQmMat3 *F) {
+PBIT_QM_HD bool pbit_qm_verify_qbism_d3(const PbitQmMat3 *rho, const PbitQmMat3 *F) {
     if (rho == NULL || F == NULL) { return false; }
     PbitQmEis lhs = pbit_qm_eis_make(0LL, 0LL);
     for (uint32_t q = 0U; q < 3U; ++q) {
@@ -395,7 +416,7 @@ static inline bool pbit_qm_verify_qbism_d3(const PbitQmMat3 *rho, const PbitQmMa
     return pbit_qm_eis_eq(lhs, rhs);
 }
 
-static inline PbitQmBlochOp pbit_qm_tet_bloch(uint32_t j) {
+PBIT_QM_HD PbitQmBlochOp pbit_qm_tet_bloch(uint32_t j) {
     PbitQmBlochOp v;
     v.t = 1LL;
     switch (j & 3U) {
@@ -407,13 +428,14 @@ static inline PbitQmBlochOp pbit_qm_tet_bloch(uint32_t j) {
     return v;
 }
 
-static inline int64_t pbit_qm_dot3(const PbitQmBlochOp *u, const PbitQmBlochOp *v) {
+PBIT_QM_HD int64_t pbit_qm_dot3(const PbitQmBlochOp *u, const PbitQmBlochOp *v) {
+    if (u == NULL || v == NULL) { return 0LL; }
     return pbit_qm_i64_add(pbit_qm_i64_add(pbit_qm_i64_mul(u->x, v->x),
                                            pbit_qm_i64_mul(u->y, v->y)),
                            pbit_qm_i64_mul(u->z, v->z));
 }
 
-static inline bool pbit_qm_verify_tet_sic(void) {
+PBIT_QM_HD bool pbit_qm_verify_tet_sic(void) {
     int64_t sx = 0LL, sy = 0LL, sz = 0LL;
     for (uint32_t j = 0U; j < 4U; ++j) {
         PbitQmBlochOp rj = pbit_qm_tet_bloch(j);
@@ -428,7 +450,7 @@ static inline bool pbit_qm_verify_tet_sic(void) {
     return (sx == 0LL) && (sy == 0LL) && (sz == 0LL);
 }
 
-static inline bool pbit_qm_verify_qbism_d2(const PbitQmBlochOp *rho, const PbitQmBlochOp *F) {
+PBIT_QM_HD bool pbit_qm_verify_qbism_d2(const PbitQmBlochOp *rho, const PbitQmBlochOp *F) {
     if (rho == NULL || F == NULL) { return false; }
     int64_t lhs = 0LL;
     for (uint32_t j = 0U; j < 4U; ++j) {
@@ -446,7 +468,7 @@ static inline bool pbit_qm_verify_qbism_d2(const PbitQmBlochOp *rho, const PbitQ
  * 4. QM-06: Gross d=3 Wigner Operators A_{(q,p)}, Clifford, Hudson & Magic Mana
  * ============================================================================ */
 
-static inline PbitQmMat3 pbit_qm_wigner_point_op_A3(uint32_t q, uint32_t p) {
+PBIT_QM_HD PbitQmMat3 pbit_qm_wigner_point_op_A3(uint32_t q, uint32_t p) {
     uint32_t qm = pbit_qm_mod3_small(q);
     uint32_t pm = pbit_qm_mod3_small(p);
     uint32_t target = pbit_qm_mod3_small(2U * qm);
@@ -461,7 +483,7 @@ static inline PbitQmMat3 pbit_qm_wigner_point_op_A3(uint32_t q, uint32_t p) {
     return A;
 }
 
-static inline PbitQmMat3 pbit_qm_wigner_clifford_S3(void) {
+PBIT_QM_HD PbitQmMat3 pbit_qm_wigner_clifford_S3(void) {
     PbitQmMat3 S = pbit_qm_mat3_zero();
     S.m[0][0] = pbit_qm_eis_make(1LL, 0LL);
     S.m[1][1] = pbit_qm_eis_make(0LL, 1LL);
@@ -469,7 +491,8 @@ static inline PbitQmMat3 pbit_qm_wigner_clifford_S3(void) {
     return S;
 }
 
-static inline PbitQmEis pbit_qm_wigner_state_expect(const PbitQmVec3 *v, uint32_t q, uint32_t p) {
+PBIT_QM_HD PbitQmEis pbit_qm_wigner_state_expect(const PbitQmVec3 *v, uint32_t q, uint32_t p) {
+    if (v == NULL) { return pbit_qm_eis_make(0LL, 0LL); }
     PbitQmMat3 A = pbit_qm_wigner_point_op_A3(q, p);
     PbitQmEis acc = pbit_qm_eis_make(0LL, 0LL);
     for (uint32_t r = 0U; r < 3U; ++r) {
@@ -482,7 +505,9 @@ static inline PbitQmEis pbit_qm_wigner_state_expect(const PbitQmVec3 *v, uint32_
     return acc;
 }
 
-static inline PbitQmVec3 pbit_qm_wigner_stab_state(uint32_t idx) {
+PBIT_QM_HD PbitQmVec3 pbit_qm_wigner_stab_state(uint32_t idx) {
+    /* Reduce idx mod 12 in O(1): 12 = 4 * 3 -> 4 * ((idx >> 2) mod 3) | (idx & 3). */
+    idx = (pbit_qm_mod3_small(idx >> 2U) << 2U) | (idx & 3U);
     PbitQmVec3 s;
     PbitQmEis z0 = pbit_qm_eis_make(0LL, 0LL);
     PbitQmEis z1 = pbit_qm_eis_make(1LL, 0LL);
@@ -492,12 +517,9 @@ static inline PbitQmVec3 pbit_qm_wigner_stab_state(uint32_t idx) {
         s.v[2] = (idx == 2U) ? z1 : z0;
         return s;
     }
-    uint32_t basis = 1U;
-    uint32_t k = idx - 3U;
-    while (k >= 3U) {
-        k -= 3U;
-        basis += 1U;
-    }
+    uint32_t rem = idx - 3U;
+    uint32_t k = pbit_qm_mod3_small(rem);
+    uint32_t basis = 1U + ((rem >= 3U) ? 1U : 0U) + ((rem >= 6U) ? 1U : 0U);
     uint32_t shift = (basis == 1U) ? 0U : ((basis == 2U) ? 2U : 1U);
     s.v[0] = z1;
     s.v[1] = pbit_qm_eis_pow_omega(2U * k + shift);
@@ -505,7 +527,7 @@ static inline PbitQmVec3 pbit_qm_wigner_stab_state(uint32_t idx) {
     return s;
 }
 
-static inline bool pbit_qm_wigner_verify_point_ops_and_hudson(void) {
+PBIT_QM_HD bool pbit_qm_wigner_verify_point_ops_and_hudson(void) {
     PbitQmMat3 sumA = pbit_qm_mat3_zero();
     for (uint32_t q1 = 0U; q1 < 3U; ++q1) {
         for (uint32_t p1 = 0U; p1 < 3U; ++p1) {
@@ -549,7 +571,7 @@ static inline bool pbit_qm_wigner_verify_point_ops_and_hudson(void) {
     return true;
 }
 
-static inline bool pbit_qm_wigner_verify_mana_mult(const int64_t *w1, const int64_t *w2, uint32_t len) {
+PBIT_QM_HD bool pbit_qm_wigner_verify_mana_mult(const int64_t *w1, const int64_t *w2, uint32_t len) {
     if (w1 == NULL || w2 == NULL || len == 0U) { return false; }
     int64_t d1 = 0LL, sn1 = 0LL, d2 = 0LL, sn2 = 0LL;
     for (uint32_t i = 0U; i < len; ++i) {
@@ -574,18 +596,26 @@ static inline bool pbit_qm_wigner_verify_mana_mult(const int64_t *w1, const int6
  * 5. QM-08: Cayley Hyperdeterminant, CKW 3-Tangle Monogamy & GHZ vs W SLOCC
  * ============================================================================ */
 
-static inline int64_t pbit_qm_det2(PbitQmMat2 m) {
+PBIT_QM_HD int64_t pbit_qm_det2(PbitQmMat2 m) {
     return pbit_qm_i64_sub(pbit_qm_i64_mul(m.p, m.s), pbit_qm_i64_mul(m.q, m.r));
 }
 
-static inline PbitQmState3Q pbit_qm_ckw_swap_bc(const PbitQmState3Q *st) {
+PBIT_QM_HD PbitQmState3Q pbit_qm_ckw_zero_state(void) {
+    PbitQmState3Q z;
+    for (uint32_t i = 0U; i < 8U; ++i) { z.a[i] = 0LL; }
+    return z;
+}
+
+PBIT_QM_HD PbitQmState3Q pbit_qm_ckw_swap_bc(const PbitQmState3Q *st) {
+    if (st == NULL) { return pbit_qm_ckw_zero_state(); }
     PbitQmState3Q out;
     out.a[0] = st->a[0]; out.a[1] = st->a[2]; out.a[2] = st->a[1]; out.a[3] = st->a[3];
     out.a[4] = st->a[4]; out.a[5] = st->a[6]; out.a[6] = st->a[5]; out.a[7] = st->a[7];
     return out;
 }
 
-static inline PbitQmState3Q pbit_qm_ckw_act_a(PbitQmMat2 m, const PbitQmState3Q *st) {
+PBIT_QM_HD PbitQmState3Q pbit_qm_ckw_act_a(PbitQmMat2 m, const PbitQmState3Q *st) {
+    if (st == NULL) { return pbit_qm_ckw_zero_state(); }
     PbitQmState3Q out;
     for (uint32_t i = 0U; i < 4U; ++i) {
         out.a[i] = pbit_qm_i64_add(pbit_qm_i64_mul(m.p, st->a[i]), pbit_qm_i64_mul(m.q, st->a[i + 4U]));
@@ -594,7 +624,8 @@ static inline PbitQmState3Q pbit_qm_ckw_act_a(PbitQmMat2 m, const PbitQmState3Q 
     return out;
 }
 
-static inline PbitQmState3Q pbit_qm_ckw_act_b(PbitQmMat2 m, const PbitQmState3Q *st) {
+PBIT_QM_HD PbitQmState3Q pbit_qm_ckw_act_b(PbitQmMat2 m, const PbitQmState3Q *st) {
+    if (st == NULL) { return pbit_qm_ckw_zero_state(); }
     PbitQmState3Q out;
     for (uint32_t hi = 0U; hi < 8U; hi += 4U) {
         for (uint32_t lo = 0U; lo < 2U; ++lo) {
@@ -607,7 +638,8 @@ static inline PbitQmState3Q pbit_qm_ckw_act_b(PbitQmMat2 m, const PbitQmState3Q 
     return out;
 }
 
-static inline PbitQmState3Q pbit_qm_ckw_act_c(PbitQmMat2 m, const PbitQmState3Q *st) {
+PBIT_QM_HD PbitQmState3Q pbit_qm_ckw_act_c(PbitQmMat2 m, const PbitQmState3Q *st) {
+    if (st == NULL) { return pbit_qm_ckw_zero_state(); }
     PbitQmState3Q out;
     for (uint32_t i = 0U; i < 8U; i += 2U) {
         int64_t x0 = st->a[i];
@@ -618,7 +650,8 @@ static inline PbitQmState3Q pbit_qm_ckw_act_c(PbitQmMat2 m, const PbitQmState3Q 
     return out;
 }
 
-static inline int64_t pbit_qm_ckw_cayley_det(const PbitQmState3Q *st) {
+PBIT_QM_HD int64_t pbit_qm_ckw_cayley_det(const PbitQmState3Q *st) {
+    if (st == NULL) { return 0LL; }
     int64_t a0 = st->a[0], a1 = st->a[1], a2 = st->a[2], a3 = st->a[3];
     int64_t a4 = st->a[4], a5 = st->a[5], a6 = st->a[6], a7 = st->a[7];
     int64_t d1 = pbit_qm_i64_add(
@@ -641,7 +674,8 @@ static inline int64_t pbit_qm_ckw_cayley_det(const PbitQmState3Q *st) {
                            pbit_qm_i64_mul(4LL, d3));
 }
 
-static inline int64_t pbit_qm_ckw_tr_spinflip_sq_ab(const PbitQmState3Q *st) {
+PBIT_QM_HD int64_t pbit_qm_ckw_tr_spinflip_sq_ab(const PbitQmState3Q *st) {
+    if (st == NULL) { return 0LL; }
     int64_t m00 = pbit_qm_i64_mul(2LL, pbit_qm_i64_sub(pbit_qm_i64_mul(st->a[2], st->a[4]),
                                                        pbit_qm_i64_mul(st->a[0], st->a[6])));
     int64_t m11 = pbit_qm_i64_mul(2LL, pbit_qm_i64_sub(pbit_qm_i64_mul(st->a[3], st->a[5]),
@@ -653,7 +687,8 @@ static inline int64_t pbit_qm_ckw_tr_spinflip_sq_ab(const PbitQmState3Q *st) {
                            pbit_qm_i64_mul(2LL, pbit_qm_i64_mul(m01, m01)));
 }
 
-static inline int64_t pbit_qm_ckw_tau1_a(const PbitQmState3Q *st) {
+PBIT_QM_HD int64_t pbit_qm_ckw_tau1_a(const PbitQmState3Q *st) {
+    if (st == NULL) { return 0LL; }
     int64_t n0 = 0LL, n1 = 0LL, ip = 0LL;
     for (uint32_t i = 0U; i < 4U; ++i) {
         n0 = pbit_qm_i64_add(n0, pbit_qm_i64_mul(st->a[i], st->a[i]));
@@ -663,7 +698,7 @@ static inline int64_t pbit_qm_ckw_tau1_a(const PbitQmState3Q *st) {
     return pbit_qm_i64_mul(4LL, pbit_qm_i64_sub(pbit_qm_i64_mul(n0, n1), pbit_qm_i64_mul(ip, ip)));
 }
 
-static inline PbitQmCkwCert pbit_qm_ckw_certify_state(const PbitQmState3Q *st,
+PBIT_QM_HD PbitQmCkwCert pbit_qm_ckw_certify_state(const PbitQmState3Q *st,
                                                       PbitQmMat2 ma, PbitQmMat2 mb, PbitQmMat2 mc) {
     PbitQmCkwCert cert;
     cert.cert_mask = 0U;
@@ -712,18 +747,18 @@ static inline PbitQmCkwCert pbit_qm_ckw_certify_state(const PbitQmState3Q *st,
  * 6. N5 Involutory XOR WAL (128 B), Bidirectional HWM1 (64 B + 32 B) & L1d Basin
  * ============================================================================ */
 
-static inline void pbit_qm_n5_wal_apply(PbitQmWal128 *state, const PbitQmWal128 *delta) {
+PBIT_QM_HD void pbit_qm_n5_wal_apply(PbitQmWal128 *state, const PbitQmWal128 *delta) {
     if (state == NULL || delta == NULL) { return; }
     for (uint32_t i = 0U; i < 16U; ++i) {
         state->words[i] ^= delta->words[i];
     }
 }
 
-static inline void pbit_qm_n5_wal_rollback(PbitQmWal128 *state, const PbitQmWal128 *delta) {
+PBIT_QM_HD void pbit_qm_n5_wal_rollback(PbitQmWal128 *state, const PbitQmWal128 *delta) {
     pbit_qm_n5_wal_apply(state, delta);
 }
 
-static inline bool pbit_qm_n5_wal_equal(const PbitQmWal128 *a, const PbitQmWal128 *b) {
+PBIT_QM_HD bool pbit_qm_n5_wal_equal(const PbitQmWal128 *a, const PbitQmWal128 *b) {
     if (a == NULL || b == NULL) { return false; }
     uint64_t diff = 0ULL;
     for (uint32_t i = 0U; i < 16U; ++i) {
@@ -732,7 +767,7 @@ static inline bool pbit_qm_n5_wal_equal(const PbitQmWal128 *a, const PbitQmWal12
     return (bool)pbit_qm_ct_is_zero64(diff);
 }
 
-static inline void pbit_qm_hwm_state_init(PbitQmHwmState *st, uint64_t key, uint64_t domain_tag) {
+PBIT_QM_HD void pbit_qm_hwm_state_init(PbitQmHwmState *st, uint64_t key, uint64_t domain_tag) {
     if (st == NULL) { return; }
     st->key = key;
     st->last_seq_in = 0ULL;
@@ -740,7 +775,8 @@ static inline void pbit_qm_hwm_state_init(PbitQmHwmState *st, uint64_t key, uint
     st->domain_tag = domain_tag;
 }
 
-static inline uint64_t pbit_qm_hwm1_mac64(const PbitQmHwm1Frame64 *f, uint64_t key) {
+PBIT_QM_HD uint64_t pbit_qm_hwm1_mac64(const PbitQmHwm1Frame64 *f, uint64_t key) {
+    if (f == NULL) { return 0ULL; }
     uint64_t h = key ^ UINT64_C(0xA54FF53A5F1D36F1);
     h = pbit_qm_splitmix64(h ^ ((uint64_t)f->magic | ((uint64_t)f->version << 32U)));
     h = pbit_qm_splitmix64(h ^ ((uint64_t)f->direction | ((uint64_t)f->opcode << 32U)));
@@ -752,11 +788,12 @@ static inline uint64_t pbit_qm_hwm1_mac64(const PbitQmHwm1Frame64 *f, uint64_t k
     return h;
 }
 
-static inline bool pbit_qm_hwm1_seal(PbitQmHwmState *st, PbitQmHwm1Frame64 *f,
-                                     uint32_t direction, uint32_t opcode,
-                                     uint64_t flags, uint64_t payload_lo,
-                                     uint64_t payload_hi) {
+PBIT_QM_HD bool pbit_qm_hwm1_seal(PbitQmHwmState *st, PbitQmHwm1Frame64 *f,
+                                  uint32_t direction, uint32_t opcode,
+                                  uint64_t flags, uint64_t payload_lo,
+                                  uint64_t payload_hi) {
     if (st == NULL || f == NULL) { return false; }
+    if (st->last_seq_out == UINT64_MAX) { return false; }
     if (direction != PBIT_QM_HWM1_DIR_INBOUND && direction != PBIT_QM_HWM1_DIR_OUTBOUND) {
         return false;
     }
@@ -774,7 +811,7 @@ static inline bool pbit_qm_hwm1_seal(PbitQmHwmState *st, PbitQmHwm1Frame64 *f,
     return true;
 }
 
-static inline bool pbit_qm_hwm1_verify(PbitQmHwmState *st, const PbitQmHwm1Frame64 *f,
+PBIT_QM_HD bool pbit_qm_hwm1_verify(PbitQmHwmState *st, const PbitQmHwm1Frame64 *f,
                                        uint32_t expected_direction,
                                        uint32_t expected_opcode) {
     if (st == NULL || f == NULL) { return false; }
@@ -792,20 +829,20 @@ static inline bool pbit_qm_hwm1_verify(PbitQmHwmState *st, const PbitQmHwm1Frame
     return true;
 }
 
-static inline void pbit_qm_hwm1_basin_init(PbitQmHwm1BasinTable16K *tbl) {
+PBIT_QM_HD void pbit_qm_hwm1_basin_init(PbitQmHwm1BasinTable16K *tbl) {
     if (tbl == NULL) { return; }
     for (uint32_t i = 0U; i < PBIT_QM_HWM1_BASIN_BYTES; ++i) {
         tbl->hwm1_basin[i] = 0U;
     }
 }
 
-static inline void pbit_qm_hwm1_basin_record(PbitQmHwm1BasinTable16K *tbl,
+PBIT_QM_HD void pbit_qm_hwm1_basin_record(PbitQmHwm1BasinTable16K *tbl,
                                              uint32_t task_id, uint8_t tag) {
     if (tbl == NULL) { return; }
     tbl->hwm1_basin[task_id & (PBIT_QM_HWM1_BASIN_BYTES - 1U)] ^= tag;
 }
 
-static inline uint64_t pbit_qm_hwm1_basin_digest(const PbitQmHwm1BasinTable16K *tbl) {
+PBIT_QM_HD uint64_t pbit_qm_hwm1_basin_digest(const PbitQmHwm1BasinTable16K *tbl) {
     if (tbl == NULL) { return 0ULL; }
     uint64_t acc = UINT64_C(0x50424954514D4C31);
     for (uint32_t i = 0U; i < PBIT_QM_HWM1_BASIN_BYTES; i += 8U) {
@@ -826,7 +863,7 @@ static inline uint64_t pbit_qm_hwm1_basin_digest(const PbitQmHwm1BasinTable16K *
  * 7. Freestanding 0-Import Self-Check Kernel (WASM32 / C11 / C++17 Parity)
  * ============================================================================ */
 
-static inline uint64_t pbit_qm_selfcheck(uint64_t seed) {
+PBIT_QM_HD uint64_t pbit_qm_selfcheck(uint64_t seed) {
     uint64_t acc = pbit_qm_splitmix64(seed ^ PBIT_QM_HWM1_DOMAIN_TAG);
 
     /* QM-05: Zauner d=3 Hesse SIC + d=2 Tetrahedron SIC + QBism Urgleichung */
